@@ -15,7 +15,7 @@ for mod in (lr,common):
  mod.ACTIVITY_PATH=base/'activity_scores.parquet';mod.CELLCHAT_DB_PATH=db_path
 adata=sc.read_h5ad(base/'fitted_subset.h5ad')
 assert adata.n_obs==1000
-metadata=adata.obs.copy();key='bgnmf_cell_type_highest_as'
+metadata=adata.obs.copy();key='bgnmf_cell_type_zscore_celltype'
 assert key in metadata and not metadata[key].isna().any()
 db,wanted=lr.load_interactions()
 _,nodes,cells=lr.activity_schema()

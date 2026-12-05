@@ -32,8 +32,16 @@ def compute_marker_anova_f(markers, activity_df, cluster_labels):
     return pd.DataFrame(results).sort_values("F_statistic", ascending=False)
 
 
-def compute_cluster_marker_means(activity_df, markers, cluster_labels, method="highest_as"):
-    """Compute mean marker activity in each cluster."""
+def compute_cluster_marker_means(activity_df, markers, cluster_labels, method="zscore_celltype"):
+    """Cluster x cell-type table of mean node activity.
+
+    highest_as      : raw cluster means.
+    zscore_celltype : each cell-type node standardised across clusters (column-wise z-score). A node is scored by
+                      how much higher it is in one cluster than in the others, not by its absolute level, which
+                      depends on the number and breadth of its marker genes.
+    """
+    if method not in ("highest_as", "zscore_celltype"):
+        raise ValueError(f"Unknown method: {method}")
     clusters = sorted(cluster_labels.unique())
     cluster_means = pd.DataFrame(index=clusters, columns=markers, dtype=float)
     for cluster in clusters:
@@ -42,13 +50,9 @@ def compute_cluster_marker_means(activity_df, markers, cluster_labels, method="h
         cluster_means.loc[cluster] = activity_df.loc[markers, cells].mean(axis=1).values
     if method == "highest_as":
         return cluster_means
-    if method == "zscore":
-        return cluster_means.apply(
-            lambda row: (row - row.mean()) / (row.std() + 1e-10), axis=1
-        )
-    raise ValueError(f"Unknown method: {method}")
+    return (cluster_means - cluster_means.mean(axis=0)) / (cluster_means.std(axis=0) + 1e-10)
 
 
 def assign_cell_types(cluster_means):
-    """Assign each cluster to the marker with the highest mean activity."""
+    """Assign each cluster to the cell type with the highest score."""
     return cluster_means.idxmax(axis=1), cluster_means.max(axis=1)

@@ -5,7 +5,7 @@ from . import activity_lr, common
 
 def run_activity_lr(activity_path,h5ad_path,interaction_db,output_dir,permutations=1000,
                     chunk_cells=512,checkpoint_every=50,skip_activity_export=True,
-                    group_key="bgnmf_cell_type_highest_as",patient_key="patient_id",
+                    group_key="bgnmf_cell_type_zscore_celltype",patient_key="patient_id",
                     condition_key="timepoint",response_key="expansion"):
     """Compute signaling tables with resumable, label-signature-safe permutations."""
     output_dir=Path(output_dir)

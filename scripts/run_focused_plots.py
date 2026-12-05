@@ -64,15 +64,15 @@ assert activity.columns.equals(fit.obs_names)
 def nodes_of_kind(kind):
     return [n for n, attrs in G.nodes(data=True) if attrs.get("kind") == kind]
 fit, celltype_tables, _ = run_celltype_assignment(fit, activity,
-    nodes_of_kind("cell_type"), methods=("highest_as",))
+    nodes_of_kind("cell_type"), methods=("zscore_celltype",))
 fit, state_table, state_scores = run_cellstate_assignment(fit, activity,
     nodes_of_kind("cell_state"), cluster_key="leiden_clusters")
-celltype_tables["highest_as"].to_csv(OUT / "celltype_mapping.csv", index=False)
+celltype_tables["zscore_celltype"].to_csv(OUT / "celltype_mapping.csv", index=False)
 state_table.to_csv(OUT / "cellstate_mapping.csv", index=False)
-display(celltype_tables["highest_as"])
+display(celltype_tables["zscore_celltype"])
 display(state_table)
 
-sc.pl.umap(fit, color=["leiden_clusters_str", "bgnmf_cell_type_highest_as", "synthetic_group"],
+sc.pl.umap(fit, color=["leiden_clusters_str", "bgnmf_cell_type_zscore_celltype", "synthetic_group"],
            show=False, ncols=1, title=["H-space clusters", "Candidate cell types", "Synthetic groups"])
 plt.savefig(OUT / "cluster_and_celltype_umap.png", dpi=150, bbox_inches="tight")
 plt.show()

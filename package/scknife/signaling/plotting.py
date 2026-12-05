@@ -322,7 +322,7 @@ def plot_top_lr(details: pd.DataFrame, outdir: Path, prefix: str = "05") -> None
 
 
 def plot_centrality(centrality: pd.DataFrame, outdir: Path, prefix: str = "07") -> None:
-    centrality = centrality.set_index("bgnmf_cell_type_highest_as")
+    centrality = centrality.set_index(centrality.columns[0])  # group column (GROUP_COLUMN)
     fields = ["out_degree", "in_degree", "betweenness", "information"]
     fig, axes = plt.subplots(2, 2, figsize=WIDE_FIGSIZE)
     for panel, (ax, field) in enumerate(zip(axes.flat, fields)):
