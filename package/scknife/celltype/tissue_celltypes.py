@@ -2,7 +2,9 @@
 
 Rule: cell types of adult tumour tissue (immune, stromal, endothelial and epithelial) shared by every tissue,
 plus the tissue's own epithelial types. Not candidates: bone-marrow and thymus precursors, erythrocytes and
-platelets, cell types of other organs, and the `tnbc_marker` node. Names are normalised graph `cell_type` names
+platelets, cell types of other organs, the `tnbc_marker` node, and the PanglaoDB "myoepithelial cell" node, whose
+only markers (ACTG2, MYL9, MYLK) are contractile genes shared with fibroblasts, pericytes and smooth muscle; myoepithelial
+cells are represented by "basal_myoepithelial" (basal keratins KRT5/14/17 plus contractile genes). Names are normalised graph `cell_type` names
 (scknife.utils.helpers.normalize_celltype); names absent from a graph are skipped.
 """
 from __future__ import annotations
@@ -25,7 +27,7 @@ SHARED = [
 ]
 
 TISSUE_EXTRA = {
-    "breast": ["basal cell", "basal_myoepithelial", "myoepithelial cell", "epithelial luminal mature",
+    "breast": ["basal cell", "basal_myoepithelial", "epithelial luminal mature",
                "epithelial luminal progenitor", "luminal epithelial cell", "mammary epithelial cell"],
     "colorectal": [],
     "lung": [],
