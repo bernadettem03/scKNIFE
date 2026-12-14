@@ -26,6 +26,8 @@ G_v1 = nx.read_graphml("graphs/version_1/unified_graph.graphml")
 G_v2 = nx.read_graphml("graphs/version_2/unified_graph.graphml")
 ```
 
+Versions 1 and 2 are the graphs used in the manuscript and keep their published node names. In both, 12 genes also appear under a protein name or case variant (for example `EpCAM`, `Vimentin`, `HER-2`); `python scripts/validate_supplied_graphs.py` lists them. Graphs built with `scknife.graph.construct_unified_graph` merge such names under the official gene symbol (`scknife.utils.helpers.GENE_SYMBOL_ALIASES`).
+
 ## Individual graphs
 
 Choose a collection from `graphs/individual/`. Each includes the relationships connecting its selected nodes.

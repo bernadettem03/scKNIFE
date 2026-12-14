@@ -205,3 +205,27 @@ def normalize_celltype(name):
     norm = re.sub(r'\bcells\b', 'cell', norm)
     norm = ' '.join(norm.split())
     return norm
+
+
+# Protein names and case variants found in marker resources, mapped to the
+# official HGNC gene symbol so that each gene is one graph node.
+GENE_SYMBOL_ALIASES = {
+    "EpCAM": "EPCAM",
+    "Src": "SRC",
+    "Rac1": "RAC1",
+    "Twist1": "TWIST1",
+    "Nanog": "NANOG",
+    "C12ORF4": "C12orf4",
+    "EphA10": "EPHA10",
+    "Vimentin": "VIM", "vimentin": "VIM",
+    "Fibronectin": "FN1", "fibronectin": "FN1",
+    "N-Cadherin": "CDH2", "N-cadherin": "CDH2",
+    "HER-2": "ERBB2", "Her-2": "ERBB2", "ErbB-2": "ERBB2",
+    "P63": "TP63", "p63": "TP63",
+}
+
+
+def canonical_gene_symbol(name):
+    """Official gene symbol for a known alias; other names are returned unchanged."""
+    name = str(name)
+    return GENE_SYMBOL_ALIASES.get(name, name)

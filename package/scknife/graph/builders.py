@@ -2,18 +2,31 @@ import os
 import networkx as nx
 from collections import Counter
 
-from scknife.utils.helpers import add_edge_with_source
+from scknife.utils.helpers import add_edge_with_source, canonical_gene_symbol
 
 
 def merge_graph(G_unified, G_source, source_name):
+    """Add the nodes and edges of one plugin graph to the unified graph.
+
+    Gene nodes are merged under their official symbol
+    (scknife.utils.helpers.GENE_SYMBOL_ALIASES), so a protein name or case
+    variant of a gene joins the gene's own node.
+    """
     added_nodes = 0
     added_edges = 0
+    rename = {
+        n: canonical_gene_symbol(n)
+        for n, attrs in G_source.nodes(data=True)
+        if attrs.get("kind") == "gene"
+    }
     for n, attrs in G_source.nodes(data=True):
+        n = rename.get(n, n)
         if not G_unified.has_node(n):
             G_unified.add_node(n, **attrs)
             added_nodes += 1
     for u, v, attrs in G_source.edges(data=True):
-        if not G_unified.has_edge(u, v):
+        u, v = rename.get(u, u), rename.get(v, v)
+        if u != v and not G_unified.has_edge(u, v):
             G_unified.add_edge(u, v, **attrs)
             added_edges += 1
     print(f"   + {source_name:30s}  +{added_nodes:>7,} nodes  +{added_edges:>7,} edges")
