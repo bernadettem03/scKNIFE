@@ -109,13 +109,29 @@ def activity_schema() -> tuple[pq.ParquetFile, list[str], list[str]]:
     return parquet, node_names, cell_columns
 
 
-def load_metadata(cell_columns: list[str]) -> tuple[pd.DataFrame, list[str]]:
+def load_metadata(
+    cell_columns: list[str],
+    use_condition: bool = False,
+    use_response: bool = False,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Read cell metadata aligned to the activity columns.
+
+    The group column is always required; the condition and response columns
+    are required only when their descriptive contrast is requested. The
+    patient column is kept when present.
+    """
     adata = ad.read_h5ad(H5AD_PATH, backed="r")
-    required = {GROUP_COLUMN, METASTATIC_COLUMN, SITE_COLUMN, PATIENT_COLUMN}
+    required = {GROUP_COLUMN}
+    if use_condition:
+        required.add(SITE_COLUMN)
+    if use_response:
+        required.add(METASTATIC_COLUMN)
     missing = sorted(required - set(adata.obs.columns))
     if missing:
         adata.file.close()
         raise ValueError(f"H5AD metadata is missing columns: {missing}")
+    if PATIENT_COLUMN in adata.obs.columns:
+        required.add(PATIENT_COLUMN)
 
     metadata = adata.obs.loc[:, sorted(required)].copy()
     adata.file.close()
@@ -184,14 +200,121 @@ def group_means(
     activity: np.ndarray,
     labels: np.ndarray,
     n_groups: int,
+    allow_empty: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
-    means = np.zeros((activity.shape[1], n_groups), dtype=np.float64)
+    """Mean activity per group (features x groups) and cells per group.
+
+    With ``allow_empty=True`` a group without cells gets NaN means; otherwise
+    every group must contain at least one cell.
+    """
+    means = np.full((activity.shape[1], n_groups), np.nan, dtype=np.float64)
     counts = np.bincount(labels, minlength=n_groups).astype(np.int64)
-    if np.any(counts == 0):
+    if not allow_empty and np.any(counts == 0):
         raise ValueError(f"At least one H cluster has no cells: {counts.tolist()}")
-    for group in range(n_groups):
+    for group in np.flatnonzero(counts):
         means[:, group] = activity[labels == group].mean(axis=0, dtype=np.float64)
     return means, counts
+
+
+def safe_label(value) -> str:
+    """File-name-safe form of a metadata level."""
+    text = "".join(char if char.isalnum() or char in "-_" else "_" for char in str(value))
+    return text.strip("_") or "level"
+
+
+def plan_contrasts(
+    metadata: pd.DataFrame,
+    condition_levels=None,
+    response_level=None,
+) -> list[dict]:
+    """Validate the requested descriptive contrasts and return their cell masks.
+
+    ``condition_levels`` is a pair ``(reference, comparison)`` of values in
+    ``SITE_COLUMN``; ``response_level`` is one value of ``METASTATIC_COLUMN``
+    compared with all other cells. Missing levels raise ``ValueError`` here,
+    before any permutation runs.
+    """
+    contrasts = []
+    if condition_levels is not None:
+        levels = [str(value) for value in condition_levels]
+        if len(levels) != 2 or levels[0] == levels[1]:
+            raise ValueError("condition_levels must be two different values: (reference, comparison)")
+        values = metadata[SITE_COLUMN].astype(str)
+        absent = [level for level in levels if not (values == level).any()]
+        if absent:
+            raise ValueError(
+                f"{SITE_COLUMN} has no cells with level(s) {absent}; "
+                f"available: {sorted(values.unique().tolist())}"
+            )
+        reference, comparison = levels
+        contrasts.append({
+            "key": f"{safe_label(comparison)}_vs_{safe_label(reference)}",
+            "column": SITE_COLUMN,
+            "direction": f"{comparison} - {reference}",
+            "reference": (reference, (values == reference).to_numpy()),
+            "comparison": (comparison, (values == comparison).to_numpy()),
+            "prefix": safe_label(SITE_COLUMN),
+        })
+    if response_level is not None:
+        level = str(response_level)
+        values = metadata[METASTATIC_COLUMN].astype(str)
+        mask = (values == level).to_numpy()
+        if not mask.any():
+            raise ValueError(
+                f"{METASTATIC_COLUMN} has no cells with level {level!r}; "
+                f"available: {sorted(values.unique().tolist())}"
+            )
+        if mask.all():
+            raise ValueError(f"Every cell has {METASTATIC_COLUMN} = {level!r}; nothing to compare with")
+        contrasts.append({
+            "key": f"{safe_label(level)}_vs_other",
+            "column": METASTATIC_COLUMN,
+            "direction": f"{level} - other",
+            "reference": ("other", ~mask),
+            "comparison": (level, mask),
+            "prefix": safe_label(METASTATIC_COLUMN),
+        })
+    return contrasts
+
+
+def write_contrasts(
+    contrasts: list[dict],
+    activity: np.ndarray,
+    labels: np.ndarray,
+    specificity: np.ndarray,
+    pairs: pd.DataFrame,
+    groups: list[str],
+) -> dict:
+    """Write per-level and difference matrices for each contrast.
+
+    Cell types without cells in a level are written as empty (NaN) rows and
+    columns for that level and for the difference.
+    """
+    summary = {}
+    for contrast in contrasts:
+        level_matrices, level_counts, files = {}, {}, {}
+        for role in ("reference", "comparison"):
+            level, mask = contrast[role]
+            means, counts = group_means(activity[mask], labels[mask], len(groups), allow_empty=True)
+            matrix = communication_matrix(np.nan_to_num(means), specificity, pairs)
+            matrix[counts == 0, :] = np.nan
+            matrix[:, counts == 0] = np.nan
+            name = f"communication_matrix_{contrast['prefix']}_{safe_label(level)}.csv"
+            pd.DataFrame(matrix, index=groups, columns=groups).to_csv(DATA_DIR / name)
+            level_matrices[role], files[role] = matrix, name
+            level_counts[level] = dict(zip(groups, map(int, counts)))
+        difference = level_matrices["comparison"] - level_matrices["reference"]
+        files["difference"] = f"dysregulated_signaling_{contrast['key']}.csv"
+        pd.DataFrame(difference, index=groups, columns=groups).to_csv(DATA_DIR / files["difference"])
+        summary[contrast["key"]] = {
+            "column": contrast["column"],
+            "direction": contrast["direction"],
+            "cells": {contrast[role][0]: int(contrast[role][1].sum()) for role in ("reference", "comparison")},
+            "celltype_counts": level_counts,
+            "files": files,
+            "inference": "descriptive cell-pooled; no patient-level test",
+        }
+    return summary
 
 
 def build_pairs(
@@ -485,6 +608,18 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Do not write the compact ligand/receptor activity parquet.",
     )
+    parser.add_argument(
+        "--condition-levels",
+        nargs=2,
+        metavar=("REFERENCE", "COMPARISON"),
+        default=None,
+        help="Two values of the condition column to compare descriptively (comparison - reference).",
+    )
+    parser.add_argument(
+        "--response-level",
+        default=None,
+        help="One value of the response column compared descriptively with all other cells.",
+    )
     return parser.parse_args()
 
 
@@ -498,7 +633,12 @@ def main() -> None:
 
     db, wanted_genes = load_interactions()
     parquet, node_names, cell_columns = activity_schema()
-    metadata, groups = load_metadata(cell_columns)
+    metadata, groups = load_metadata(
+        cell_columns,
+        use_condition=args.condition_levels is not None,
+        use_response=args.response_level is not None,
+    )
+    contrasts = plan_contrasts(metadata, args.condition_levels, args.response_level)
     display_groups = groups
     print(
         f"Input: {parquet.metadata.num_rows:,} nodes x "
@@ -593,50 +733,11 @@ def main() -> None:
     centrality = network_centrality(observed)
     centrality.to_csv(DATA_DIR / "centrality_analysis.csv", index=False)
 
-    meta_mask = metadata[METASTATIC_COLUMN].astype(str) == "E"
-    meta_means, _ = group_means(activity[meta_mask.to_numpy()], labels[meta_mask], len(groups))
-    nonmeta_means, _ = group_means(
-        activity[(~meta_mask).to_numpy()], labels[~meta_mask], len(groups)
+    contrast_summary = write_contrasts(
+        contrasts, activity, labels, specificity, pairs, display_groups
     )
-    meta_comm = communication_matrix(meta_means, specificity, pairs)
-    nonmeta_comm = communication_matrix(nonmeta_means, specificity, pairs)
-    pd.DataFrame(
-        meta_comm, index=display_groups, columns=display_groups
-    ).to_csv(
-        DATA_DIR / "communication_matrix_responder.csv"
-    )
-    pd.DataFrame(
-        nonmeta_comm, index=display_groups, columns=display_groups
-    ).to_csv(
-        DATA_DIR / "communication_matrix_nonresponder.csv"
-    )
-    pd.DataFrame(
-        meta_comm - nonmeta_comm,
-        index=display_groups,
-        columns=display_groups,
-    ).to_csv(DATA_DIR / "dysregulated_signaling_responder_vs_nonresponder.csv")
 
-    bx_mask = metadata[SITE_COLUMN].astype(str) == "Pre"
-    surgery_mask = metadata[SITE_COLUMN].astype(str) == "On"
-    bx_means, bx_counts = group_means(
-        activity[bx_mask.to_numpy()], labels[bx_mask], len(groups)
-    )
-    surgery_means, surgery_counts = group_means(
-        activity[surgery_mask.to_numpy()], labels[surgery_mask], len(groups)
-    )
-    bx_comm = communication_matrix(bx_means, specificity, pairs)
-    surgery_comm = communication_matrix(surgery_means, specificity, pairs)
-    pd.DataFrame(bx_comm, index=display_groups, columns=display_groups).to_csv(
-        DATA_DIR / "communication_matrix_pre.csv"
-    )
-    pd.DataFrame(surgery_comm, index=display_groups, columns=display_groups).to_csv(
-        DATA_DIR / "communication_matrix_on.csv"
-    )
-    pd.DataFrame(
-        surgery_comm - bx_comm, index=display_groups, columns=display_groups
-    ).to_csv(DATA_DIR / "dysregulated_signaling_on_vs_pre.csv")
-
-    metadata[[GROUP_COLUMN, PATIENT_COLUMN, SITE_COLUMN, METASTATIC_COLUMN]].to_csv(DATA_DIR / "cell_metadata.csv.gz", compression="gzip")
+    metadata.to_csv(DATA_DIR / "cell_metadata.csv.gz", compression="gzip")
     pd.DataFrame({
         GROUP_COLUMN: display_groups,
         "cell_count": group_counts,
@@ -664,18 +765,7 @@ def main() -> None:
             group: int(count)
             for group, count in zip(display_groups, group_counts)
         },
-        "descriptive_contrasts": {
-            "on_vs_pre": {
-                "column": SITE_COLUMN,
-                "direction": "On - Pre",
-                "pre_cells": int(bx_mask.sum()),
-                "on_cells": int(surgery_mask.sum()),
-                "excluded_cells": 0,
-                "pre_celltype_counts": dict(zip(display_groups, map(int, bx_counts))),
-                "on_celltype_counts": dict(zip(display_groups, map(int, surgery_counts))),
-                "inference": "descriptive cell-pooled; no patient-level test",
-            }
-        },
+        "descriptive_contrasts": contrast_summary,
         "parameters": {
             "group_column": GROUP_COLUMN,
             "public_group_column": GROUP_COLUMN,

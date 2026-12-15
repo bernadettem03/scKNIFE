@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -346,9 +347,9 @@ def plot_centrality(centrality: pd.DataFrame, outdir: Path, prefix: str = "07") 
 def plot_condition_difference(
     diff: pd.DataFrame,
     outdir: Path,
-    output_name: str = "08_responder_vs_nonresponder",
+    output_name: str = "08_condition_difference",
     title: str = "A  Descriptive signaling difference",
-    colorbar_label: str = "Responder − Non-Responder",
+    colorbar_label: str = "Comparison − reference",
 ) -> None:
     vmin, vmax = finite_quantiles(diff.to_numpy(), diverging=True)
     fig, ax = plt.subplots(figsize=FIGSIZE)
@@ -381,8 +382,7 @@ def main() -> None:
         DATA_DIR / "communication_matrix_fdr.csv",
         DATA_DIR / "interaction_details.csv.gz",
         DATA_DIR / "centrality_analysis.csv",
-        DATA_DIR / "dysregulated_signaling_responder_vs_nonresponder.csv",
-        DATA_DIR / "dysregulated_signaling_on_vs_pre.csv",
+        DATA_DIR / "run_manifest.json",
     ]
     missing = [str(path) for path in required if not path.exists()]
     if missing:
@@ -392,8 +392,7 @@ def main() -> None:
     fdr = pd.read_csv(required[1], index_col=0)
     details = pd.read_csv(required[2])
     centrality = pd.read_csv(required[3])
-    difference = pd.read_csv(required[4], index_col=0)
-    surgery_vs_bx = pd.read_csv(required[5], index_col=0)
+    contrasts = json.loads(required[4].read_text()).get("descriptive_contrasts", {})
     groups = list(comm.index)
 
     general = FIG_DIR / "general"
@@ -404,13 +403,15 @@ def main() -> None:
     plot_top_lr(details, general)
     plot_network(comm, general)
     plot_centrality(centrality, general)
-    plot_condition_difference(difference, general)
-    plot_condition_difference(
-        surgery_vs_bx, general,
-        output_name="09_on_vs_pre",
-        title="A  Descriptive signaling difference: On-treatment vs Pre-treatment",
-        colorbar_label="On − Pre",
-    )
+    for number, (key, contrast) in enumerate(sorted(contrasts.items()), start=8):
+        difference = pd.read_csv(DATA_DIR / contrast["files"]["difference"], index_col=0)
+        direction = contrast["direction"].replace(" - ", " − ")
+        plot_condition_difference(
+            difference, general,
+            output_name=f"{number:02d}_{key}",
+            title=f"A  Descriptive signaling difference: {direction}",
+            colorbar_label=direction,
+        )
 
     pathway_inventory = {}
     selected_pathway = os.environ.get("SCKNIFE_SELECTED_PATHWAY", "VEGF")
@@ -461,7 +462,7 @@ def main() -> None:
         "pathways": pathway_inventory,
         "files": outputs,
         "interpretation": (
-            "Responder and On-vs-Pre comparisons are descriptive and "
+            "Condition and response comparisons are descriptive and "
             "cell-pooled; no patient-level statistical inference is shown."
         ),
     })

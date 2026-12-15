@@ -76,3 +76,68 @@ def test_permutation_resume_and_input_invalidation(tmp_path, monkeypatch):
         assert before != str(saved['input_signature'])
     np.testing.assert_allclose(changed, run(7, True))
     assert (changed > 0).all()
+
+
+def _signaling_inputs(tmp_path, timepoints):
+    rng = np.random.default_rng(0)
+    n = len(timepoints)
+    cells = [f"c{i}" for i in range(n)]
+    pd.DataFrame(rng.random((3, n)), index=["LIG", "REC", "X"], columns=cells).to_parquet(tmp_path / "act.parquet")
+    obs = pd.DataFrame({
+        "bgnmf_cell_type_zscore_celltype": (["A", "B", "C"] * n)[:n],
+        "patient_id": "p1",
+        "timepoint": timepoints,
+        "expansion": (["E", "NE"] * n)[:n],
+    }, index=cells)
+    ad.AnnData(np.zeros((n, 1)), obs=obs).write_h5ad(tmp_path / "a.h5ad")
+    pd.DataFrame({
+        "ligand.symbol": ["LIG"], "receptor.symbol": ["REC"], "annotation": ["Secreted Signaling"],
+        "evidence": ["KEGG"], "agonist": [None], "antagonist": [None],
+        "co_A_receptor": [None], "co_I_receptor": [None],
+        "interaction_name": ["LIG_REC"], "pathway_name": ["P"],
+    }).to_csv(tmp_path / "db.csv", index=False)
+    return tmp_path / "act.parquet", tmp_path / "a.h5ad", tmp_path / "db.csv"
+
+
+def test_activity_lr_contrast_levels_from_arguments(tmp_path):
+    import json
+    from scknife import run_activity_lr
+    inputs = _signaling_inputs(tmp_path, ["baseline", "treated"] * 30)
+    out = tmp_path / "out"
+    manifest = run_activity_lr(*inputs, out, permutations=5, checkpoint_every=5,
+                               condition_levels=("baseline", "treated"), response_level="E")
+    contrasts = json.loads(manifest.read_text())["descriptive_contrasts"]
+    assert set(contrasts) == {"treated_vs_baseline", "E_vs_other"}
+    for contrast in contrasts.values():
+        for name in contrast["files"].values():
+            assert (out / name).exists()
+    assert (out / "RUN_COMPLETE").exists()
+
+
+def test_activity_lr_without_contrasts_needs_no_condition_columns(tmp_path):
+    import json
+    from scknife import run_activity_lr
+    inputs = _signaling_inputs(tmp_path, ["baseline", "treated"] * 30)
+    manifest = run_activity_lr(*inputs, tmp_path / "out", permutations=3, checkpoint_every=3)
+    assert json.loads(manifest.read_text())["descriptive_contrasts"] == {}
+
+
+def test_activity_lr_missing_level_fails_before_permutations(tmp_path):
+    from scknife import run_activity_lr
+    inputs = _signaling_inputs(tmp_path, ["baseline", "treated"] * 30)
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="no cells with level"):
+        run_activity_lr(*inputs, out, permutations=5, checkpoint_every=5, condition_levels=("Pre", "On"))
+    assert not (out / "permutation_checkpoint.npz").exists()
+
+
+def test_activity_lr_cell_type_absent_from_one_level_is_empty(tmp_path):
+    from scknife import run_activity_lr
+    # cell type C (every third cell) occurs only at "baseline"
+    timepoints = ["baseline" if i % 3 == 2 else ("baseline" if i % 2 else "treated") for i in range(60)]
+    inputs = _signaling_inputs(tmp_path, timepoints)
+    out = tmp_path / "out"
+    run_activity_lr(*inputs, out, permutations=3, checkpoint_every=3, condition_levels=("baseline", "treated"))
+    treated = pd.read_csv(out / "communication_matrix_timepoint_treated.csv", index_col=0)
+    assert treated.loc["C"].isna().all() and treated["C"].isna().all()
+    assert treated.loc[["A", "B"], ["A", "B"]].notna().all().all()

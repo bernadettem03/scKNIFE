@@ -115,6 +115,7 @@ def h_projection(W_graph, Rg, H_train, X_test, train_idx, test_idx,
 
     print(f"NNLS projecting {n_test:,} test cells onto trained basis ({k} components)...")
     H_test = np.zeros((k, n_test), dtype=np.float32)
+    failed_cells = []
     for i in range(n_test):
         try:
             h, _ = nnls(basis, X_test[:, i], maxiter=300000)
@@ -125,9 +126,16 @@ def h_projection(W_graph, Rg, H_train, X_test, train_idx, test_idx,
                 h = res.x
             except Exception:
                 h = np.zeros(k, dtype=np.float32)
+                failed_cells.append(i)
         H_test[:, i] = h.astype(np.float32)
         if (i + 1) % 5000 == 0:
             print(f"    Projected {i+1:,}/{n_test:,} cells")
+    if failed_cells:
+        warnings.warn(
+            f"{len(failed_cells):,} of {n_test:,} projected cells could not be fitted and have zero activities; "
+            "their positions are stored in adata.uns['projection_failed_cells']",
+            RuntimeWarning,
+        )
 
     del X_test
     gc.collect()
@@ -161,6 +169,10 @@ def h_projection(W_graph, Rg, H_train, X_test, train_idx, test_idx,
     adata_out.uns['Rg'] = Rg
     adata_out.uns['node_names'] = adata_orig.uns.get('node_names', [])
     adata_out.uns['H_combined'] = H_combined
+    test_positions = np.asarray(test_idx)
+    if test_positions.dtype == bool:
+        test_positions = np.flatnonzero(test_positions)
+    adata_out.uns['projection_failed_cells'] = test_positions[failed_cells].astype(int).tolist()
     print(f"  Assembled: {adata_out.n_obs:,} cells, {adata_out.n_vars:,} genes")
     return adata_out
 
@@ -205,3 +217,27 @@ def normalize_celltype(name):
     norm = re.sub(r'\bcells\b', 'cell', norm)
     norm = ' '.join(norm.split())
     return norm
+
+
+# Protein names and case variants found in marker resources, mapped to the
+# official HGNC gene symbol so that each gene is one graph node.
+GENE_SYMBOL_ALIASES = {
+    "EpCAM": "EPCAM",
+    "Src": "SRC",
+    "Rac1": "RAC1",
+    "Twist1": "TWIST1",
+    "Nanog": "NANOG",
+    "C12ORF4": "C12orf4",
+    "EphA10": "EPHA10",
+    "Vimentin": "VIM", "vimentin": "VIM",
+    "Fibronectin": "FN1", "fibronectin": "FN1",
+    "N-Cadherin": "CDH2", "N-cadherin": "CDH2",
+    "HER-2": "ERBB2", "Her-2": "ERBB2", "ErbB-2": "ERBB2",
+    "P63": "TP63", "p63": "TP63",
+}
+
+
+def canonical_gene_symbol(name):
+    """Official gene symbol for a known alias; other names are returned unchanged."""
+    name = str(name)
+    return GENE_SYMBOL_ALIASES.get(name, name)

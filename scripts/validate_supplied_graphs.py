@@ -59,6 +59,15 @@ def canonical_edges(graph: nx.Graph) -> set[frozenset[str]]:
     return {frozenset((str(left), str(right))) for left, right in graph.edges()}
 
 
+def gene_case_variants(graph: nx.Graph) -> list[list[str]]:
+    """Gene nodes whose names differ only by letter case (reported, not failed)."""
+    by_upper: dict[str, list[str]] = {}
+    for node, attrs in graph.nodes(data=True):
+        if attrs.get("kind") == "gene":
+            by_upper.setdefault(str(node).upper(), []).append(str(node))
+    return sorted(sorted(names) for names in by_upper.values() if len(names) > 1)
+
+
 def validate_version(name: str, expected: dict[str, object]) -> nx.Graph:
     path = ROOT / str(expected["file"])
     assert path.is_file(), f"Missing {name} graph: {path}"
@@ -73,6 +82,11 @@ def validate_version(name: str, expected: dict[str, object]) -> nx.Graph:
     assert dict(kinds) == expected["node_kinds"], f"Unexpected {name} node-kind counts"
     assert biological_program_counts(graph) == expected["biological_programs"], f"Unexpected {name} biological-program counts"
     print(f"PASS {name}: {graph.number_of_nodes():,} nodes, {graph.number_of_edges():,} edges, {expected['biological_programs']['total']:,} programs")
+    variants = gene_case_variants(graph)
+    if variants:
+        shown = ", ".join("/".join(names) for names in variants)
+        print(f"NOTE {name}: {len(variants)} genes appear under case variants ({shown}); "
+              "graphs built with scknife.graph.construct_unified_graph merge these under the official symbol")
     return graph
 
 
